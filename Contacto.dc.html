@@ -174,7 +174,7 @@ El lienzo de diseño no permite mostrar páginas externas, por eso aquí se ve u
 <div style="display: flex; flex-direction: column; gap: 16px">
 <h2 class="h3" style="font-size: 34px; color: #FFFFFF">¿Nos mandas unas fotos?</h2>
 <p style="margin: -6px 0 0; font-size: 14px; color: #B8C5D2">Con fotos podemos orientarte antes de ir. Si ahora no puedes, déjalo para después.</p>
-<div style="display: flex; flex-direction: column; gap: 6px"><label for="c-fotos" class="ct-l">Fotos de la piscina, del problema o del cuarto técnico <span class="cal-opt">Opcional</span></label><input class="cal-file" id="c-fotos" type="file" accept="image/*" multiple=""></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="c-fotos" class="ct-l">Fotos de la piscina, del problema o del cuarto técnico <span class="cal-opt">Opcional</span></label><input class="cal-file" id="c-fotos" type="file" accept="image/*" multiple="" onChange="{{f.setFotos}}"></div>
 <div style="display: flex; flex-direction: column; gap: 6px"><label for="c-mail" class="ct-l">Correo electrónico</label><input class="ct-in" id="c-mail" type="email" autocomplete="email" placeholder="Ej.: marc@gmail.com" onInput="{{f.setMail}}"></div>
 <sc-if value="{{f.mailErr}}" hint-placeholder-val="{{ false }}"><p role="alert" style="margin: -4px 0 0; font-size: 13px; color: #F2B8A0">Escribe un correo válido para poder enviarte la valoración.</p></sc-if>
 <button class="b" type="button" style="align-self: flex-start" onClick="{{f.next}}">Siguiente →</button>
@@ -273,6 +273,17 @@ class Component extends DCLogic {
   // HubSpot (en producción): save() se llama al terminar CADA paso. Pasos sin teléfono quedan ligados a la cookie
   // de visitante (hutk); desde el paso del teléfono se crea el contacto y los siguientes lo actualizan.
   save(step, data) { this.lead = Object.assign({}, this.lead || {}, data, { pasoCompletado: step }); }
+  // Envío al correo apex@apexpiscinas.com (FormSubmit). Se envía al dar el teléfono (lead completo)
+  // y, si el cliente añade algo en el último paso, llega un segundo correo con la ampliación.
+  mail(asunto, campos, fotos) {
+    try {
+      const fd = new FormData();
+      fd.append('_subject', asunto); fd.append('_template', 'table'); fd.append('_captcha', 'false');
+      Object.keys(campos).forEach(k => { if (campos[k]) fd.append(k, campos[k]); });
+      (fotos || []).forEach(f => fd.append('attachment', f, f.name));
+      fetch('https://formsubmit.co/ajax/apex@apexpiscinas.com', { method: 'POST', body: fd, headers: { Accept: 'application/json' } }).catch(() => {});
+    } catch (e) {}
+  }
   renderVals() {
     const langs = ['ES', 'CA', 'EN'].map(c => ({ code: c, on: c === this.state.lang ? 'true' : 'false',
       st: c === this.state.lang ? 'color:#FFFFFF;box-shadow:inset 0 -2px 0 #D4AE72' : '',
@@ -298,7 +309,8 @@ class Component extends DCLogic {
       mtOn: !!this.state.mt, mtOff: !this.state.mt,
       setMore: (e) => { v.more = String(e.target.value || ''); const h = /(?:[A-Za-zÀ-ÿ0-9]{2,})/.test(v.more); if (h !== !!this.state.mt) this.setState({ mt: h }); },
       moreNo: () => { if (this.state.mt) return; this.save(5, { masInfo: '' }); this.setState({ done: true }); },
-      moreYes: () => { if (!this.state.mt) return; this.save(5, { masInfo: v.more.trim() }); this.setState({ done: true }); },
+      moreYes: () => { if (!this.state.mt) return; this.save(5, { masInfo: v.more.trim() }); this.setState({ done: true });
+        this.mail('Ampliación de solicitud · ' + (v.name || '') + ' · ' + (v.tel || ''), { Nombre: v.name, Telefono: v.tel, Correo: v.mail, Comentario: v.more.trim() }); },
       label: step === 5 && !this.state.done ? 'Último detalle' : step < 5 ? 'Paso ' + num + ' de ' + total : 'Listo',
       progress: (step < 5 ? num / total * 100 : 100) + '%',
       hasCtx: step > 1 && step < 5 && !!this.state.need, ctx: this.state.need,
@@ -308,11 +320,14 @@ class Component extends DCLogic {
       canBack: step > (fromCtx ? 2 : 1) && step < 5,
       back: () => this.setState({ step: Math.max(fromCtx ? 2 : 1, step - 1) }),
       setMuni: (e) => { v.muni = e.target.value; }, setDate: (e) => { v.date = e.target.value; }, setTel: (e) => { v.tel = e.target.value; },
-      setName: (e) => { v.name = e.target.value; }, setMail: (e) => { v.mail = String(e.target.value || '').trim(); },
+      setName: (e) => { v.name = e.target.value; }, setFotos: (e) => { v.fotos = Array.from((e.target && e.target.files) || []); }, setMail: (e) => { v.mail = String(e.target.value || '').trim(); },
       next: (e) => { pd(e); if (step === 2) go(3, { necesidad: this.state.need, configuracion: this.cfg, municipio: v.muni });
         else if (step === 3) { if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.mail || '')) { this.setState({ mailErr: true }); return; } this.setState({ mailErr: false }); go(4, { correo: v.mail }); } },
       mailErr: !!this.state.mailErr,
-      send: (e) => { pd(e); go(5, { nombre: v.name, telefono: v.tel }); },
+      send: (e) => { pd(e); go(5, { nombre: v.name, telefono: v.tel });
+        this.mail('Nueva solicitud web · ' + (this.state.need || 'Sin categoría') + ' · ' + (v.muni || 'Sin municipio'), {
+          Necesidad: this.state.need, Configuracion: this.cfg.map(x => x.v).join(' · '), Municipio: v.muni,
+          Nombre: v.name, Telefono: v.tel, Correo: v.mail, Fotos: (v.fotos || []).length ? (v.fotos.length + ' adjunta(s)') : 'Sin fotos' }, v.fotos); },
       msgLabel: PH[0], msgPh: PH[1],
       summary: [this.state.need, v.muni].filter(Boolean).join(' · ') + '. Carlos o David te llaman' + (v.tel ? ' al ' + v.tel : '') + '.'
     };
@@ -324,6 +339,22 @@ class Component extends DCLogic {
       langs, needs, f, intro, cal };
   }
 }
+</script>
+<style>#agendar .cal{display:none}#agendar .hs-cal{background:#FFFFFF;border-radius:16px;overflow:hidden}#agendar .hs-cal iframe{display:block;width:100%;height:680px;border:0}</style>
+<script>
+(function () {
+  function put() {
+    var a = document.getElementById('agendar');
+    if (!a) return false;
+    if (a.querySelector('.hs-cal')) return true;
+    var box = document.createElement('div'); box.className = 'hs-cal';
+    var f = document.createElement('iframe');
+    f.src = 'https://meetings-eu1.hubspot.com/david374?embed=true';
+    f.title = 'Agendar visita técnica con APEX Piscinas'; f.loading = 'lazy';
+    box.appendChild(f); a.appendChild(box); return true;
+  }
+  var n = 0, t = setInterval(function () { if (put() || ++n > 100) clearInterval(t); }, 100);
+})();
 </script>
 </body>
 </html>
