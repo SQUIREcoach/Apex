@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://www.apexpiscinas.com/sitemap.xml
